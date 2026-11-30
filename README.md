@@ -106,8 +106,10 @@ session.
 ### Settings and profile
 
 - **Settings** includes playback, notifications, and privacy options. Playback
-  lets users choose a preferred display quality from 360p through 2K (1440p).
-  The preference is kept for the current session.
+  lets users choose a YouTube playback speed (0.25x through 2x), subtitles in
+  five languages, and a preferred display quality from 360p through 2K
+  (1440p). Playback preferences are kept for the current session. YouTube only
+  applies speeds and subtitle tracks that are available for the selected video.
 - **Profile** lets users edit their name, email address, and preferred language,
   and cancel the displayed Premium membership after confirmation.
 - The notification button on the Home screen opens an Updates and Terms screen
@@ -185,9 +187,10 @@ adding poster files.
   `.env` before starting the app.
 - Embedded YouTube playback depends on the JavaFX `WebView` engine. If a trailer
   does not play in the app, use the browser button in the player.
-- The profile, membership, and playback quality settings are demonstrations
-  only and are not persisted. The quality preference does not change the
-  quality of the embedded trailer.
+- The profile, membership, and playback settings are not persisted between
+  runs. The quality preference does not change the quality of the embedded
+  trailer, and subtitle languages appear only when the selected video provides
+  a matching track.
 - The ratings shown on thumbnails are placeholder values. Accurate ratings are
   shown on the details page when available from TMDB.
 - Standard JavaFX dialogs are used for confirmations.

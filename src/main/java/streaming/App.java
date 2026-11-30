@@ -91,6 +91,10 @@ public class App extends Application {
     private static final String GOLD_ACCENT = "#FCA311";
     private static final String TEXT_MUTED = "#8B9EB0";
     private static final HttpClient HTTP_CLIENT = HttpClient.newHttpClient();
+    private static final List<Double> PLAYBACK_RATES =
+            List.of(0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0);
+    private static final List<String> SUBTITLE_LANGUAGES =
+            List.of("English", "Spanish", "French", "German", "Portuguese");
 
     // Every row shows exactly 5 thumbnails; the rest are reached by scrolling
     private static final int VISIBLE_THUMBNAILS = 5;
@@ -159,6 +163,8 @@ public class App extends Application {
     private CustomButton homeProfileButton;
     private Text homeProfileInitial;
     private String playbackQuality = "1080p";
+    private double playbackRate = 1.0;
+    private String subtitleLanguage = "Off";
     private StackPane videoContainer;
     private Region playerScrim;
     private Label videoPlaceholder;
@@ -1078,12 +1084,24 @@ public class App extends Application {
         trailerWebView.setContextMenuEnabled(false);
         trailerWebView.setVisible(false);
         trailerWebView.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+        trailerWebView.getEngine().titleProperty().addListener((obs, oldTitle, newTitle) -> {
+            if (currentYoutubeKey == null || !trailerWebView.isVisible() || newTitle == null) {
+                return;
+            }
+            // The page title lets the iframe API report readiness without crossing the iframe's origin boundary.
+            if ("streamflix-player-ready".equals(newTitle)) {
+                stopPlayerLoading();
+                videoPlaceholder.setVisible(false);
+            } else if (newTitle.startsWith("streamflix-player-error-")) {
+                showPlaybackError("YouTube could not load this trailer. Use Open in browser to watch it.");
+            }
+        });
 
         customPlayPauseButton = soundsAndButtons.createPlayPauseControl(false, playing -> {
             if (trailerWebView != null && trailerWebView.getEngine() != null) {
                 String jsCommand = playing
-                        ? "var v = document.querySelector('video'); if (v) v.play();"
-                        : "var v = document.querySelector('video'); if (v) v.pause();";
+                        ? "if (window.streamflixPlayer) window.streamflixPlayer.playVideo();"
+                        : "if (window.streamflixPlayer) window.streamflixPlayer.pauseVideo();";
                 trailerWebView.getEngine().executeScript(jsCommand);
             }
         });
@@ -1113,11 +1131,7 @@ public class App extends Application {
 
         videoContainer.getChildren().addAll(trailerWebView, videoPlaceholder, playbackErrorLabel);
         trailerWebView.getEngine().getLoadWorker().stateProperty().addListener((obs, oldState, newState) -> {
-            if (newState == Worker.State.SUCCEEDED
-                    && trailerWebView.isVisible() && currentYoutubeKey != null) {
-                stopPlayerLoading();
-                videoPlaceholder.setVisible(false);
-            } else if (newState == Worker.State.FAILED
+            if (newState == Worker.State.FAILED
                     && trailerWebView.isVisible() && currentYoutubeKey != null) {
                 showPlaybackError("The embedded YouTube player could not load. Use Open in browser to watch this trailer.");
             }
@@ -1252,10 +1266,55 @@ public class App extends Application {
                         }
                     });
                     playerLoadTimeout.playFromStart();
-                    trailerWebView.getEngine().load(
-                            "https://www.youtube-nocookie.com/embed/" + youtubeKey
-                                    + "?autoplay=1&rel=0");
+                    trailerWebView.getEngine().loadContent(createYouTubePlayerPage(youtubeKey));
                 }));
+    }
+
+    private String createYouTubePlayerPage(String youtubeKey) {
+        String languageCode = subtitleLanguageCode(subtitleLanguage);
+        int captionsEnabled = languageCode.isEmpty() ? 0 : 1;
+        String captionPreference = languageCode.isEmpty()
+                ? "" : ",cc_lang_pref:'" + languageCode + "'";
+
+        // The IFrame API is needed because JavaScript in the WebView cannot reach YouTube's cross-origin video element.
+        return "<!doctype html><html><head><meta charset=\"utf-8\">"
+                + "<style>html,body,#youtube-player{width:100%;height:100%;margin:0;background:#000;overflow:hidden}</style>"
+                + "</head><body><div id=\"youtube-player\"></div><script>"
+                + "var streamflixPlayer;"
+                + "function onYouTubeIframeAPIReady(){"
+                + "streamflixPlayer=new YT.Player('youtube-player',{height:'100%',width:'100%',"
+                + "videoId:'" + youtubeKey + "',host:'https://www.youtube-nocookie.com',"
+                + "playerVars:{autoplay:1,controls:1,rel:0,playsinline:1,cc_load_policy:"
+                + captionsEnabled + captionPreference + "},"
+                + "events:{onReady:function(event){event.target.setPlaybackRate("
+                + playbackRate + ");"
+                + (languageCode.isEmpty() ? ""
+                        : "event.target.setOption('captions','track',{languageCode:'"
+                                + languageCode + "'});")
+                + "document.title='streamflix-player-ready';},"
+                + "onError:function(event){document.title='streamflix-player-error-'+event.data;}}"
+                + "});}"
+                + "var apiScript=document.createElement('script');"
+                + "apiScript.src='https://www.youtube.com/iframe_api';"
+                + "document.head.appendChild(apiScript);"
+                + "</script></body></html>";
+    }
+
+    private static String subtitleLanguageCode(String language) {
+        switch (language) {
+            case "English":
+                return "en";
+            case "Spanish":
+                return "es";
+            case "French":
+                return "fr";
+            case "German":
+                return "de";
+            case "Portuguese":
+                return "pt";
+            default:
+                return "";
+        }
     }
 
     private String lookupTrailer(Movie media, String apiKey) {
@@ -1963,31 +2022,68 @@ public class App extends Application {
     }
 
     private void showPlaybackSettings() {
-        Label description = new Label("Choose your preferred video quality. The quality available during playback depends on the video and playback provider.");
+        Label description = new Label("Set your preferred playback speed, captions, and video quality. YouTube applies speed and caption settings when the trailer supports them.");
         description.getStyleClass().add("detail-synopsis");
         description.setWrapText(true);
+
+        Label speedHeading = new Label("Playback speed");
+        speedHeading.getStyleClass().add("detail-section-heading");
+        FlowPane speedOptions = new FlowPane(12, 12);
+        for (double rate : PLAYBACK_RATES) {
+            String label = rate == 1.0 ? "Normal" : rate + "x";
+            CustomButton option = createPlaybackOption(label, rate == playbackRate, () -> {
+                playbackRate = rate;
+                showPlaybackSettings();
+            });
+            option.setAccessibleText("Playback speed: " + label);
+            speedOptions.getChildren().add(option);
+        }
+
+        Label subtitlesHeading = new Label("Subtitles");
+        subtitlesHeading.getStyleClass().add("detail-section-heading");
+        FlowPane subtitleOptions = new FlowPane(12, 12);
+        CustomButton subtitlesOff = createPlaybackOption("Off", "Off".equals(subtitleLanguage), () -> {
+            subtitleLanguage = "Off";
+            showPlaybackSettings();
+        });
+        subtitlesOff.setAccessibleText("Subtitles: Off");
+        subtitleOptions.getChildren().add(subtitlesOff);
+        for (String language : SUBTITLE_LANGUAGES) {
+            CustomButton option = createPlaybackOption(language, language.equals(subtitleLanguage), () -> {
+                subtitleLanguage = language;
+                showPlaybackSettings();
+            });
+            option.setAccessibleText("Subtitle language: " + language);
+            subtitleOptions.getChildren().add(option);
+        }
 
         Label qualityHeading = new Label("Preferred video quality");
         qualityHeading.getStyleClass().add("detail-section-heading");
         FlowPane qualityOptions = new FlowPane(12, 12);
         for (String quality : List.of("360p", "480p", "720p", "1080p", "2K (1440p)")) {
-            CustomButton option = new CustomButton(quality);
-            option.getStyleClass().add("quality-option");
-            if (quality.equals(playbackQuality)) {
-                option.getStyleClass().add("quality-option-selected");
-            }
-            option.setAccessibleText("Preferred video quality: " + quality);
-            addButtonSound(option, true);
-            option.setOnAction(e -> {
+            CustomButton option = createPlaybackOption(quality, quality.equals(playbackQuality), () -> {
                 playbackQuality = quality;
                 showPlaybackSettings();
             });
+            option.setAccessibleText("Preferred video quality: " + quality);
             qualityOptions.getChildren().add(option);
         }
 
-        VBox details = new VBox(18, description, qualityHeading, qualityOptions);
+        VBox details = new VBox(18, description, speedHeading, speedOptions,
+                subtitlesHeading, subtitleOptions, qualityHeading, qualityOptions);
         VBox settings = createSettingsDetailScreen("Playback", details);
         transitionToScreen(settings);
+    }
+
+    private CustomButton createPlaybackOption(String label, boolean selected, Runnable action) {
+        CustomButton option = new CustomButton(label);
+        option.getStyleClass().add("quality-option");
+        if (selected) {
+            option.getStyleClass().add("quality-option-selected");
+        }
+        addButtonSound(option, true);
+        option.setOnAction(e -> action.run());
+        return option;
     }
 
     private void showPrivacySettings() {
