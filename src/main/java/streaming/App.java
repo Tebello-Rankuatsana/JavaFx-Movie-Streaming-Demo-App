@@ -8,6 +8,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -48,10 +50,8 @@ import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.ButtonType;
-import javafx.scene.control.Dialog;
 import javafx.scene.control.Hyperlink;
 import javafx.scene.control.Label;
-import javafx.scene.control.PasswordField;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
@@ -171,6 +171,7 @@ public class App extends Application {
     private StackPane customPlayPauseButton;
     private WebView trailerWebView;
     private String tmdbApiKey;
+    private String tmdbConfigError;
     private String currentYoutubeKey;
     private long trailerRequestId;
     private FadeTransition loadingPulse;
@@ -183,8 +184,43 @@ public class App extends Application {
 
     @Override
     public void start(Stage primaryStage) {
+        // Read the TMDB credential once at startup; edit .env and restart to change it.
+        try {
+            tmdbApiKey = loadTmdbApiKey();
+        } catch (IOException e) {
+            tmdbConfigError = "Could not read the .env file: " + e.getMessage();
+        }
         initData();
         buildUI(primaryStage);
+    }
+
+    // Reads TMDB_API_KEY from the working directory's .env file and accepts quoted values.
+    private static String loadTmdbApiKey() throws IOException {
+        Path envFile = Path.of(".env");
+        if (!Files.exists(envFile)) {
+            return null;
+        }
+
+        for (String line : Files.readAllLines(envFile, StandardCharsets.UTF_8)) {
+            String entry = line.trim();
+            if (entry.isEmpty() || entry.startsWith("#")) {
+                continue;
+            }
+
+            int separator = entry.indexOf('=');
+            if (separator < 0 || !entry.substring(0, separator).trim().equals("TMDB_API_KEY")) {
+                continue;
+            }
+
+            String value = entry.substring(separator + 1).trim();
+            if (value.length() >= 2
+                    && ((value.startsWith("\"") && value.endsWith("\""))
+                    || (value.startsWith("'") && value.endsWith("'")))) {
+                value = value.substring(1, value.length() - 1).trim();
+            }
+            return value.isEmpty() ? null : value;
+        }
+        return null;
     }
 
     private void initData() {
@@ -632,7 +668,7 @@ public class App extends Application {
                 notificationItem("Trailer playback",
                         "Trailers are embedded from YouTube. If playback is unavailable in the app, use the external-link button in the player."),
                 notificationItem("Your TMDB credential",
-                        "Your API key or read token stays in memory for this app session and is not saved."),
+                        "The TMDB API key or read token is read from the .env file in the app's working directory."),
                 notificationItem("Terms of service",
                         "This demo is provided under the repository's MIT License. TMDB and YouTube services are subject to their own terms."));
 
@@ -1029,7 +1065,7 @@ public class App extends Application {
         videoContainer = new StackPane();
         videoContainer.getStyleClass().add("video-container");
 
-        videoPlaceholder = new Label("Enter your TMDB API key to find a trailer");
+        videoPlaceholder = new Label("Set TMDB_API_KEY in .env to find a trailer");
         videoPlaceholder.getStyleClass().add("video-placeholder");
 
         playbackErrorLabel = new Label();
@@ -1177,35 +1213,18 @@ public class App extends Application {
         mainStage.setTitle("StreamFlix - " + movie.title);
 
         if (tmdbApiKey == null) {
-            tmdbApiKey = requestTmdbApiKey();
-            if (tmdbApiKey == null) {
-                stopPlayerLoading();
-                videoPlaceholder.setText("A TMDB API key is required to fetch trailers.");
-                return;
-            }
+            stopPlayerLoading();
+            videoPlaceholder.setText(tmdbCredentialMessage());
+            return;
         }
         fetchTrailer(movie, tmdbApiKey);
     }
 
-    private String requestTmdbApiKey() {
-        Dialog<String> dialog = new Dialog<>();
-        dialog.initOwner(mainStage);
-        dialog.setTitle("TMDB API Key");
-        dialog.setHeaderText("Enter your TMDB API key or Read Access Token");
-
-        PasswordField apiKeyField = new PasswordField();
-        apiKeyField.setPromptText("TMDB API Key (v3) or Read Access Token (v4)");
-        VBox content = new VBox(10,
-                new Label("Use the API Key (v3) or API Read Access Token (v4) from your TMDB account. "
-                        + "It stays in memory for this session and is not saved."),
-                apiKeyField);
-        content.setPrefWidth(420);
-        dialog.getDialogPane().setContent(content);
-        dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
-        dialog.setResultConverter(button -> button == ButtonType.OK
-                ? apiKeyField.getText().trim() : null);
-
-        return dialog.showAndWait().filter(key -> !key.isEmpty()).orElse(null);
+    private String tmdbCredentialMessage() {
+        // Keep local app features available when TMDB credentials are not configured.
+        return tmdbConfigError != null
+                ? tmdbConfigError
+                : "TMDB_API_KEY is missing from .env. Add your TMDB API key or read access token and restart the app.";
     }
 
     private void fetchTrailer(Movie movie, String apiKey) {
@@ -1218,10 +1237,6 @@ public class App extends Application {
                     if (error != null) {
                         Throwable cause = error instanceof CompletionException
                                 ? error.getCause() : error;
-                        if (cause instanceof InvalidTmdbApiKeyException
-                                && apiKey.equals(tmdbApiKey)) {
-                            tmdbApiKey = null;
-                        }
                         showPlaybackError(cause.getMessage());
                         return;
                     }
@@ -1713,13 +1728,7 @@ public class App extends Application {
         }
 
         if (tmdbApiKey == null) {
-            tmdbApiKey = requestTmdbApiKey();
-        }
-        if (tmdbApiKey == null) {
-            detailMetadataStatusLabel.setText(
-                    "TMDB key not entered. Select this "
-                            + (movie.isTvShow ? "TV show" : "movie")
-                            + " again to load its cast and details.");
+            detailMetadataStatusLabel.setText(tmdbCredentialMessage());
             setDetailLoadingValues("Not available");
             return;
         }
@@ -1733,9 +1742,6 @@ public class App extends Application {
                     if (error != null) {
                         Throwable cause = error instanceof CompletionException
                                 ? error.getCause() : error;
-                        if (cause instanceof InvalidTmdbApiKeyException && apiKey.equals(tmdbApiKey)) {
-                            tmdbApiKey = null;
-                        }
                         detailMetadataStatusLabel.setText(cause.getMessage());
                         setDetailLoadingValues("Not available");
                         return;
@@ -1991,7 +1997,7 @@ public class App extends Application {
 
         VBox details = new VBox(14,
                 notificationItem("Information and credentials",
-                        "Movie and TV searches and details are requested from TMDB. Any TMDB API key or read token entered for this app remains in memory for the current session and is not saved."),
+                        "Movie and TV searches and details are requested from TMDB. The TMDB API key or read token is loaded from the .env file in the app's working directory."),
                 notificationItem("Watchlist and playback preference",
                         "Your watchlist and selected playback quality are held in app memory for the current run. This demo does not create an account or process payments."),
                 notificationItem("Third-party services",

@@ -24,7 +24,7 @@ YouTube. No video files are stored in the project.
 - JDK 11 or later
 - Apache Maven 3.6 or later
 - An internet connection (for trailers and TMDB metadata)
-- A TMDB API Key (v3) or API Read Access Token (v4)
+- A TMDB API Key (v3) or API Read Access Token (v4), configured in `.env`
 
 Maven downloads the JavaFX and Gson dependencies for your platform.
 
@@ -123,11 +123,17 @@ Titles in the app are matched to TMDB to retrieve their metadata and the ID of
 their official YouTube trailer. The trailer itself is then streamed from YouTube
 in the embedded player.
 
-The first details or trailer request prompts for a TMDB API Key (v3) or API
-Read Access Token (v4). The credential stays in memory for the current session
-and is not saved, so it is requested again after the app restarts. Each user
-should supply their own credential, and credentials must never be committed to
-the repository.
+The first details or trailer request uses the TMDB API Key (v3) or API Read
+Access Token (v4) from the `.env` file in the app's working directory.
+Create a `.env` file in the repository root and add your credential:
+
+```dotenv
+TMDB_API_KEY=your_tmdb_api_key_or_read_access_token
+```
+
+The app loads this value when it starts. Restart the app after changing the
+file. `.env` is ignored by Git; each user should supply their own credential,
+and credentials must never be committed to the repository.
 
 Trailer lookup requires an internet connection. TMDB and YouTube are external
 services and are subject to their own terms of use.
@@ -175,8 +181,8 @@ adding poster files.
 
 ## Known Limitations
 
-- A TMDB credential is required for trailers and details and must be entered
-  each time the app starts.
+- A TMDB credential is required for trailers and details. Configure it in
+  `.env` before starting the app.
 - Embedded YouTube playback depends on the JavaFX `WebView` engine. If a trailer
   does not play in the app, use the browser button in the player.
 - The profile, membership, and playback quality settings are demonstrations
@@ -184,8 +190,7 @@ adding poster files.
   quality of the embedded trailer.
 - The ratings shown on thumbnails are placeholder values. Accurate ratings are
   shown on the details page when available from TMDB.
-- Standard JavaFX dialogs are used for the TMDB credential prompt and for
-  confirmations.
+- Standard JavaFX dialogs are used for confirmations.
 
 ## Team
 
